@@ -520,6 +520,12 @@ void Ros_RtMotionControl_RtIncMoveLoopStart(MOTION_MODE mode) //<-- IP_CLK prior
         else
             outgoingReply.robotStatus = Ros_RtMotionControl_ReadRobotStatus();
 
+        //As in the trajectory modes, motion can't start again after a PFL stop until reset_error is
+        //called. Set before the reply is sent: the client may answer it with start_rt_mode.
+        if (endReason == EndReason_MotionRejected && g_Ros_Controller.bPFLEnabled &&
+            (endDetail == E_EXRCS_PFL_FUNC_BUSY || (outgoingReply.robotStatus & RobotStatus_PflActive)))
+            g_Ros_Controller.bPFLduringRosMove = TRUE;
+
         mpSendTo(sockRtCommandListener, (char*)&outgoingReply, sizeof(RtReply), 0, (struct sockaddr*)endDestination, sizeof(struct sockaddr_in));
     }
 

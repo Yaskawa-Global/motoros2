@@ -375,6 +375,9 @@ This is needed because the controller doesn't always reject the motion when the 
 MotoROS2 reads the status after each command, for each resend of an already executed command, every 100 milliseconds while no commands arrive, and again before it executes the command which ends such a wait.
 An error (ex: a wrong password entered on the pendant) sets `Error`, but doesn't stop the robot, so the session goes on.
 
+After a session ended because of PFL (`endDetail` `-19`, or `PflActive` in the final reply), `start_rt_mode` returns `NOT_READY_PFL_ACTIVE` until `reset_error` is called (or an alarm is reset on the pendant, or the micro-ROS agent reconnects), even when PFL no longer stops the robot, as in the other motion modes.
+After other endings, `start_rt_mode` starts a new session right away (ex: after `Timeout` or `InvalidIncrement`: MotoROS2 doesn't raise an alarm when it ends a session), or once the cause of the stop is gone (ex: HOLD released, or an alarm the controller raised, such as `4414`, reset with `reset_error` or on the pendant).
+
 If the status, or a position for a reply, can't be read (or computed, ex: while a tool file or parameter is being written), the session ends with `InternalError` (the final reply may then contain zeros).
 
 The status can show the cause of a stop a few cycles after the motion was rejected, so the final reply waits for the cause to appear, for up to 200 milliseconds.
