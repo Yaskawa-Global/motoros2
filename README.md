@@ -1,6 +1,6 @@
 <!--
-SPDX-FileCopyrightText: 2022-2023, Yaskawa America, Inc.
-SPDX-FileCopyrightText: 2022-2023, Delft University of Technology
+SPDX-FileCopyrightText: 2022-2025, Yaskawa America, Inc.
+SPDX-FileCopyrightText: 2022-2025, Delft University of Technology
 
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
@@ -606,6 +606,10 @@ Instead, write a `FollowJointTrajectory` action *client* script or use a motion 
 
 ### Commanding motion
 
+There are three methods of commanding motion using MotoROS2: the `FollowJointTrajectory` action server, point streaming, and real-time control.
+
+#### [FollowJointTrajectory](doc/ros_api.md#follow_joint_trajectory) action server
+
 The ROS API of MotoROS2 for commanding motion is similar to that of `motoman_driver` (with MotoROS1), and client applications are recommended to implement a similar flow of control to keep track of the state of the robot before, during and after trajectory and motion execution.
 
 The following provides a high-level overview of the behaviour a client application should implement to successfully interact with the [FollowJointTrajectory](doc/ros_api.md#follow_joint_trajectory) action server offered by MotoROS2.
@@ -633,7 +637,21 @@ As a final check, inspect the `error_code` field of the result to ascertain exec
 1. if there are more trajectories to execute, return to step 2.
 Otherwise call the [stop_traj_mode](doc/ros_api.md#stop_traj_mode) service to exit MotoROS2's trajectory execution mode
 
-Interaction with the *point streaming* interface (MotoROS2 `0.0.15` and newer) would be similar, although no `FollowJointTrajectory` action client would be created, no goals would be submitted and monitoring robot status would be done purely by subscribing to the [robot_status](doc/ros_api.md#robot_status) topic (instead of relying on an action client to report trajectory execution status).
+#### [QueueTrajectoryPoint](doc/ros_api.md#queue_traj_point) point streaming
+
+Interaction with the *point streaming* interface (MotoROS2 `0.0.15` and newer) would be similar to the process above, although no `FollowJointTrajectory` action client would be created, no goals would be submitted and monitoring robot status would be done purely by subscribing to the [robot_status](doc/ros_api.md#robot_status) topic (instead of relying on an action client to report trajectory execution status).
+
+Rather than submitting a complete trajectory in a single goal, an indefinite number of points are submitted to the robot one at a time.
+The points go through the same motion queue and interpolation as a `FollowJointTrajectory` goal, so the robot moves through them the same way.
+
+#### [StartRtMode](doc/ros_api.md#start_rt_mode) real-time motion
+
+The [start_rt_mode](doc/ros_api.md#start_rt_mode) service starts a session in which the client sends joint positions or TCP poses, or increments of either, over UDP, once per interpolation cycle of the controller (the `period` returned by the service).
+It is intended to be used in a closed loop system which requires low level control of the motion.
+The session is started with a ROS 2 service, but the protocol for commanding and monitoring the motion is *not* based on ROS 2 communication.
+
+This control mode minimizes overhead as much as possible by routing the user commands directly to the motion API.
+See [R/T Motion Control](doc/rt_control.md) for information on the protocol implementation.
 
 ### With MoveIt
 
@@ -856,9 +874,6 @@ The following items are on the MotoROS2 roadmap, and are listed here in no parti
 - native (ie: Agent-less) communication
 - support asynchronous motion / partial goals
 - complete ROS parameter server support (there is currently no support for `string`s in RCL)
-- real-time position streaming interface (skipping MotoROS2's internal motion queue)
-- Cartesian motion interfaces
-- velocity control (based on `mpExRcsIncrementMove(..)`)
 - integration with ROS logging (`rosout`)
 - publishing static transforms to `tf_static`
 - integrate a UI into the teach pendant / Smart Pendant

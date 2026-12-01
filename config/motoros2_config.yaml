@@ -127,6 +127,9 @@ sync_timeclock_with_agent: true
 # If the Agent PC disconnects from the robot while it is in motion, should the
 # robot come to a stop?
 #
+# An R/T session (start_rt_mode) always ends when the Agent disconnects,
+# whatever this is set to.
+#
 # DEFAULT: true
 stop_motion_on_disconnect: true
 
@@ -318,3 +321,82 @@ publisher_qos:
 # OPTIONS: USER_LAN1, USER_LAN2
 # DEFAULT: (all available network ports)
 #debug_broadcast_port: USER_LAN1
+
+#-----------------------------------------------------------------------------
+# For the real time motion interface, which UDP port should MotoROS2 listen
+# on for command packets? The replies are sent from this port.
+#
+# The port must not already be in use on the controller. If it can't be
+# opened, alarm 8013[22] is raised and start_rt_mode is rejected. (The rest of
+# MotoROS2 works normally.) A value which isn't a port number (1 - 65535)
+# raises alarm 8013[21], and the default is used.
+#
+# DEFAULT: 22000
+#rt_listener_udp_port_number: 22000
+
+#-----------------------------------------------------------------------------
+# Timeout for real time motion commands. If a command packet is not received
+# within this number of milliseconds, the R/T session ends, and start_rt_mode
+# must be called again. This applies to every command, including the first one
+# after start_rt_mode.
+#
+# Additionally, if the client does not receive a reply packet within this
+# amount of time (unless it is '-1'), then it should be assumed that the
+# session is dead.
+#
+# Setting this to '-1' will never timeout. In that case, the session only ends
+# when '/stop_traj_mode' is called, or the robot stops or leaves REMOTE mode
+# (ex: HOLD, or energy saving mode engaging while no commands arrive).
+#
+# Must be '-1' or greater than 0. Otherwise an alarm is raised and the
+# default is used.
+#
+# DEFAULT: 5000 (5.000 seconds)
+#timeout_for_rt_msg: 5000
+
+#-----------------------------------------------------------------------------
+# When using the real time motion interface, each command packet must increment
+# the sequence ID. If too many packets are lost during communication, then it
+# will be assumed that the PC is not in sync with the robot.
+#
+# If the sequence ID of an incoming packet is ahead of the previous command by
+# more than this, then the session ends, and start_rt_mode must be called
+# again. (An older or repeated sequence ID gets the latest reply again.)
+#
+# Must be at least 1. Otherwise an alarm is raised and the default is used.
+#
+# DEFAULT: 3
+#max_sequence_diff_for_rt_msg: 3
+
+#-----------------------------------------------------------------------------
+# Thresholds for the 'motionDeviationDetected' flag in the R/T reply packet.
+# Each cycle, the robot's command position is compared with where it should be:
+# a position read earlier, plus every increment sent since. If they differ by
+# more than these amounts, the flag is set (ex: the FSU speed limit truncated
+# an increment, or the controller changed it near a singularity), and the
+# comparison starts again from the command position. A difference which is too
+# small to see in one cycle still adds up until it passes these amounts.
+#
+# Raise these if the flag is set during motion which isn't being limited.
+# They only affect the flag, except in the CARTESIAN_ABSOLUTE mode: there,
+# MotoROS2 reads the commanded pose again when it differs from its own by more
+# than the Cartesian thresholds, so the robot can stop up to that far short of
+# the target after it was slowed down. Don't set the Cartesian thresholds
+# below the TCP motion of about one encoder pulse.
+#
+# rt_motion_deviation_threshold_pulses: per joint, in encoder pulses (joint
+#   control mode). Joint increments are sent in whole pulses, so the
+#   commanded position only differs when the controller didn't execute them
+#   as sent. 0 means any difference sets the flag.
+# rt_motion_deviation_threshold_micrometers: TCP translation, per X/Y/Z
+#   (Cartesian mode)
+# rt_motion_deviation_threshold_deg_0001: TCP rotation angle, and the elbow
+#   angle of 7-axis robots (Cartesian mode), in 0.0001 degrees (the unit the
+#   controller uses). Ex: 100 = 0.01 degrees.
+#
+# Must not be negative. Otherwise an alarm is raised and the default is used.
+#
+# DEFAULT: 0 pulses, 100 micrometers (0.1 mm), 100 (0.01 degrees)
+#rt_motion_deviation_threshold_pulses: 0
+#rt_motion_deviation_threshold_micrometers: 100
+#rt_motion_deviation_threshold_deg_0001: 100

@@ -611,7 +611,7 @@ ALARM 8011
 [xx]
 ```
 
-Where `[xx]` is a subcode in the ranges `[23 - 54]` or `[56 - 58]`.
+Where `[xx]` is a subcode in the ranges `[23 - 54]` or `[56 - 58]` or `[66 - 67]`.
 
 *Solution:*
 These alarms are often caused by version incompatibilities between ROS 2 (on the client PC), micro-ROS (as part of MotoROS2) and/or the micro-ROS Agent.
@@ -756,6 +756,28 @@ Describe the problem and include the following items:
 - version of MotoROS2.
 - copy of `motoros2_config.yaml` copied from the robot controller.
 - verbatim copy of the alarm text as seen on the teach pendant (alarm number and `[subcode]`).
+
+### Alarm: 8011[66 - 67]
+
+Please refer to [Alarm: 8011[23 - 54]](#alarm-801123---54).
+
+### Alarm: 8011[68]
+
+*Example:*
+
+```text
+ALARM 8011
+ Failed to allocate RT socket
+[68]
+```
+
+*Solution:*
+MotoROS2 could not allocate the socket for the [real-time interface](rt_control.md).
+The rest of MotoROS2 works normally, but `start_rt_mode` will be rejected.
+
+Save a copy of the output of the [debug-listener script](#debug-log-client) and the `PANELBOX.LOG` from the robot's teach pendant.
+Open a new issue on the [Issue tracker](https://github.com/yaskawa-global/motoros2/issues), describe the problem and attach `PANELBOX.LOG` and the debug log to the issue.
+Include a verbatim copy of the alarm text as seen on the teach pendant (alarm number and `[subcode]`).
 
 ### Alarm: 8012[xx]
 
@@ -1078,6 +1100,95 @@ No other values are supported.
 
 Example: `debug_broadcast_port: USER_LAN1`.
 
+After correcting the configuration, the [changes will need to be propagated to the Yaskawa controller](../README.md#updating-the-configuration).
+
+### Alarm: 8013[18]
+
+*Example:*
+
+```text
+ALARM 8013
+ Invalid timeout_for_rt_msg
+[18]
+```
+
+*Solution:*
+The `timeout_for_rt_msg` key in the `motoros2_config.yaml` configuration file is set to an invalid value.
+The default value (`5000`) will be used instead.
+
+It must be `-1` (never time out) or a number of milliseconds greater than `0`.
+
+After correcting the configuration, the [changes will need to be propagated to the Yaskawa controller](../README.md#updating-the-configuration).
+
+### Alarm: 8013[19]
+
+*Example:*
+
+```text
+ALARM 8013
+ Invalid max_sequence_diff
+[19]
+```
+
+*Solution:*
+The `max_sequence_diff_for_rt_msg` key in the `motoros2_config.yaml` configuration file is set to an invalid value.
+The default value (`3`) will be used instead.
+
+It must be at least `1`.
+
+After correcting the configuration, the [changes will need to be propagated to the Yaskawa controller](../README.md#updating-the-configuration).
+
+### Alarm: 8013[20]
+
+*Example:*
+
+```text
+ALARM 8013
+ Invalid rt_motion_deviation
+[20]
+```
+
+*Solution:*
+One of the `rt_motion_deviation_threshold_pulses`, `rt_motion_deviation_threshold_micrometers` or `rt_motion_deviation_threshold_deg_0001` keys in the `motoros2_config.yaml` configuration file is set to a negative value.
+The default value will be used instead.
+The [debug log](#debug-log-client) shows which key is invalid.
+
+After correcting the configuration, the [changes will need to be propagated to the Yaskawa controller](../README.md#updating-the-configuration).
+
+### Alarm: 8013[21]
+
+*Example:*
+
+```text
+ALARM 8013
+ Invalid rt_listener_udp_port
+[21]
+```
+
+*Solution:*
+The `rt_listener_udp_port_number` key in the `motoros2_config.yaml` configuration file is set to an invalid value.
+The default value (`22000`) will be used instead.
+
+It must be a port number from `1` to `65535`.
+
+After correcting the configuration, the [changes will need to be propagated to the Yaskawa controller](../README.md#updating-the-configuration).
+
+### Alarm: 8013[22]
+
+*Example:*
+
+```text
+ALARM 8013
+ rt_listener_udp_port in use
+[22]
+```
+
+*Solution:*
+MotoROS2 could not open the UDP port set by the `rt_listener_udp_port_number` key in the `motoros2_config.yaml` configuration file (default: `22000`).
+Most likely, another application on the controller already uses it.
+The rest of MotoROS2 works normally, but `start_rt_mode` will be rejected.
+
+Set `rt_listener_udp_port_number` to a port which is not in use.
 After correcting the configuration, the [changes will need to be propagated to the Yaskawa controller](../README.md#updating-the-configuration).
 
 ### Alarm: 8014[0]

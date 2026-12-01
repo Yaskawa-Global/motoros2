@@ -106,6 +106,12 @@ void RosInitTask()
     Ros_Controller_SetIOState(IO_FEEDBACK_RESERVED_8, FALSE);
 
     //==================================
+    //The R/T socket is opened once, on this task, which never ends, and it stays open while
+    //agents connect and disconnect. The tasks which come and go with a connection can't own
+    //it, and it couldn't be opened again with SO_REUSEADDR (not officially supported).
+    Ros_RtMotionControl_OpenSocket();
+
+    //==================================
     FOREVER
     {
         MOTOROS2_MEM_TRACE_START(full_connection_cycle);
@@ -134,6 +140,7 @@ void RosInitTask()
         Ros_ServiceResetError_Initialize();
         Ros_ServiceStartTrajMode_Initialize();
         Ros_ServiceStartPointQueueMode_Initialize();
+        Ros_ServiceStartRtMode_Initialize();
         Ros_ServiceStopTrajMode_Initialize();
         Ros_ServiceSelectMotionTool_Initialize();
 
@@ -211,6 +218,7 @@ void RosInitTask()
         Ros_ServiceStopTrajMode_Cleanup();
         Ros_ServiceStartTrajMode_Cleanup();
         Ros_ServiceStartPointQueueMode_Cleanup();
+        Ros_ServiceStartRtMode_Cleanup();
         Ros_ServiceResetError_Cleanup();
         Ros_ServiceReadWriteIO_Cleanup();
         Ros_ServiceQueueTrajPoint_Cleanup();

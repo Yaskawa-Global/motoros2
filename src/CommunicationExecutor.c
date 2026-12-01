@@ -382,6 +382,11 @@ void Ros_Communication_StartExecutors(SEM_ID semCommunicationExecutorStatus)
     motoRos_RCLAssertOK_withMsg(rc, SUBCODE_FAIL_ADD_SERVICE_QUEUE_POINT, "Failed adding service (%d)", (int)rc);
 
     rc = rclc_executor_add_service(
+        &executor_motion_control, &g_serviceStartRtMode, &g_messages_StartRtMode.request,
+        &g_messages_StartRtMode.response, Ros_ServiceStartRtMode_Trigger);
+    motoRos_RCLAssertOK_withMsg(rc, SUBCODE_FAIL_ADD_SERVICE_START_RT_MODE, "Failed adding service (%d)", (int)rc);
+
+    rc = rclc_executor_add_service(
         &executor_motion_control, &g_serviceSelectMotionTool, &g_messages_SelectMotionTool.request,
         &g_messages_SelectMotionTool.response, Ros_ServiceSelectMotionTool_Trigger);
     motoRos_RCLAssertOK_withMsg(rc, SUBCODE_FAIL_ADD_SERVICE_SELECT_MOTION_TOOL, "Failed adding service (%d)", (int)rc);
@@ -469,6 +474,16 @@ void Ros_Communication_StartExecutors(SEM_ID semCommunicationExecutorStatus)
     //===========================================================
     //===========================================================
     //===========================================================
+
+    //End an R/T session regardless of whether the robot is moving right now, or of
+    //stop_motion_on_disconnect. The client could command motion at any time, and a
+    //client which keeps streaming would keep the robot "in motion" indefinitely,
+    //so the wait below would never finish. (Cleanup would end the session anyway.)
+    if (Ros_MotionControl_IsMotionMode_RealTime())
+    {
+        Ros_Debug_BroadcastMsg("Agent disappeared. Ending R/T session.");
+        Ros_MotionControl_StopInterpolationTask();
+    }
 
     //stop robot motion if it's currently executing a trajectory and MotoROS2
     //has been configured to stop it

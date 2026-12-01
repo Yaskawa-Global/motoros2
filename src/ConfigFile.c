@@ -123,6 +123,12 @@ Configuration_Item Ros_ConfigFile_Items[] =
     { "ignore_missing_calib_data", &g_nodeConfigSettings.ignore_missing_calib_data, Value_Bool },
     { "debug_broadcast_enabled", &g_nodeConfigSettings.debug_broadcast_enabled, Value_Bool },
     { "debug_broadcast_port", &g_nodeConfigSettings.debug_broadcast_port, Value_UserLanPort },
+    { "rt_listener_udp_port_number", &g_nodeConfigSettings.rt_listener_udp_port_number, Value_Int },
+    { "timeout_for_rt_msg", &g_nodeConfigSettings.timeout_for_rt_msg, Value_Int },
+    { "max_sequence_diff_for_rt_msg", &g_nodeConfigSettings.max_sequence_diff_for_rt_msg, Value_Int },
+    { "rt_motion_deviation_threshold_pulses", &g_nodeConfigSettings.rt_motion_deviation_threshold_pulses, Value_Int },
+    { "rt_motion_deviation_threshold_micrometers", &g_nodeConfigSettings.rt_motion_deviation_threshold_micrometers, Value_Int },
+    { "rt_motion_deviation_threshold_deg_0001", &g_nodeConfigSettings.rt_motion_deviation_threshold_deg_0001, Value_Int },
 };
 
 void Ros_ConfigFile_SetAllDefaultValues()
@@ -214,15 +220,36 @@ void Ros_ConfigFile_SetAllDefaultValues()
     //inform_job_name
     snprintf(g_nodeConfigSettings.inform_job_name, MAX_JOB_NAME_LEN, "%s", DEFAULT_INFORM_JOB_NAME);
 
+    //=========
     //allow_custom_inform
     g_nodeConfigSettings.allow_custom_inform_job = DEFAULT_ALLOW_CUSTOM_INFORM;
 
+    //=========
     //userlan monitoring
     g_nodeConfigSettings.userlan_monitor_enabled = DEFAULT_ULAN_MON_ENABLED;
     g_nodeConfigSettings.userlan_monitor_port = DEFAULT_ULAN_MON_LINK;
 
+    //=========
     //ignore_missing_calib_data
     g_nodeConfigSettings.ignore_missing_calib_data = DEFAULT_IGNORE_MISSING_CALIB;
+
+    //=========
+    //rt_listener_udp_port_number
+    g_nodeConfigSettings.rt_listener_udp_port_number = DEFAULT_RT_LISTENER_UDP_PORT_NUMBER;
+
+    //=========
+    //timeout_for_rt_msg
+    g_nodeConfigSettings.timeout_for_rt_msg = DEFAULT_TIMEOUT_FOR_RT_MSG;
+
+    //=========
+    //max_sequence_diff_for_rt_msg
+    g_nodeConfigSettings.max_sequence_diff_for_rt_msg = DEFAULT_MAX_SEQUENCE_DIFFERENCE;
+
+    //=========
+    //rt_motion_deviation_threshold_*
+    g_nodeConfigSettings.rt_motion_deviation_threshold_pulses = DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_PULSES;
+    g_nodeConfigSettings.rt_motion_deviation_threshold_micrometers = DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_MICROMETERS;
+    g_nodeConfigSettings.rt_motion_deviation_threshold_deg_0001 = DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_DEG_0001;
 }
 
 void Ros_ConfigFile_CheckYamlEvent(yaml_event_t* event)
@@ -681,7 +708,74 @@ void Ros_ConfigFile_ValidateNonCriticalSettings()
         }
     }
 
+    //-----------------------------------------------------------------------------
+    //-1 disables the timeout. 0 would time out before any packet could arrive.
+    if (g_nodeConfigSettings.timeout_for_rt_msg != -1 && g_nodeConfigSettings.timeout_for_rt_msg <= 0)
+    {
+        Ros_Debug_BroadcastMsg("timeout_for_rt_msg value %d is invalid; reverting to default of %d",
+            g_nodeConfigSettings.timeout_for_rt_msg, DEFAULT_TIMEOUT_FOR_RT_MSG);
 
+        mpSetAlarm(ALARM_CONFIGURATION_FAIL, "Invalid timeout_for_rt_msg", SUBCODE_CONFIGURATION_INVALID_RT_TIMEOUT);
+
+        g_nodeConfigSettings.timeout_for_rt_msg = DEFAULT_TIMEOUT_FOR_RT_MSG;
+    }
+
+    //-----------------------------------------------------------------------------
+    //Every new packet is at least 1 ahead of the previous one, so 0 would end every session
+    //on its second packet.
+    if (g_nodeConfigSettings.max_sequence_diff_for_rt_msg < 1)
+    {
+        Ros_Debug_BroadcastMsg("max_sequence_diff_for_rt_msg value %d is invalid; reverting to default of %d",
+            g_nodeConfigSettings.max_sequence_diff_for_rt_msg, DEFAULT_MAX_SEQUENCE_DIFFERENCE);
+
+        mpSetAlarm(ALARM_CONFIGURATION_FAIL, "Invalid max_sequence_diff", SUBCODE_CONFIGURATION_INVALID_RT_SEQUENCE_DIFF);
+
+        g_nodeConfigSettings.max_sequence_diff_for_rt_msg = DEFAULT_MAX_SEQUENCE_DIFFERENCE;
+    }
+
+    //-----------------------------------------------------------------------------
+    if (g_nodeConfigSettings.rt_motion_deviation_threshold_pulses < 0)
+    {
+        Ros_Debug_BroadcastMsg("rt_motion_deviation_threshold_pulses value %d is invalid; reverting to default of %d",
+            g_nodeConfigSettings.rt_motion_deviation_threshold_pulses, DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_PULSES);
+
+        mpSetAlarm(ALARM_CONFIGURATION_FAIL, "Invalid rt_motion_deviation", SUBCODE_CONFIGURATION_INVALID_RT_MOTION_DEVIATION_THRESHOLD);
+
+        g_nodeConfigSettings.rt_motion_deviation_threshold_pulses = DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_PULSES;
+    }
+
+    if (g_nodeConfigSettings.rt_motion_deviation_threshold_micrometers < 0)
+    {
+        Ros_Debug_BroadcastMsg("rt_motion_deviation_threshold_micrometers value %d is invalid; reverting to default of %d",
+            g_nodeConfigSettings.rt_motion_deviation_threshold_micrometers, DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_MICROMETERS);
+
+        mpSetAlarm(ALARM_CONFIGURATION_FAIL, "Invalid rt_motion_deviation", SUBCODE_CONFIGURATION_INVALID_RT_MOTION_DEVIATION_THRESHOLD);
+
+        g_nodeConfigSettings.rt_motion_deviation_threshold_micrometers = DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_MICROMETERS;
+    }
+
+    if (g_nodeConfigSettings.rt_motion_deviation_threshold_deg_0001 < 0)
+    {
+        Ros_Debug_BroadcastMsg("rt_motion_deviation_threshold_deg_0001 value %d is invalid; reverting to default of %d",
+            g_nodeConfigSettings.rt_motion_deviation_threshold_deg_0001, DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_DEG_0001);
+
+        mpSetAlarm(ALARM_CONFIGURATION_FAIL, "Invalid rt_motion_deviation", SUBCODE_CONFIGURATION_INVALID_RT_MOTION_DEVIATION_THRESHOLD);
+
+        g_nodeConfigSettings.rt_motion_deviation_threshold_deg_0001 = DEFAULT_RT_MOTION_DEVIATION_THRESHOLD_DEG_0001;
+    }
+
+    //-----------------------------------------------------------------------------
+    //A value which isn't a number is read as 0. Port 0 would bind the socket to a random port:
+    //start_rt_mode would succeed, but the client could never reach the session.
+    if (g_nodeConfigSettings.rt_listener_udp_port_number < 1 || g_nodeConfigSettings.rt_listener_udp_port_number > 65535)
+    {
+        Ros_Debug_BroadcastMsg("rt_listener_udp_port_number value %d is invalid; reverting to default of %d",
+            g_nodeConfigSettings.rt_listener_udp_port_number, DEFAULT_RT_LISTENER_UDP_PORT_NUMBER);
+
+        mpSetAlarm(ALARM_CONFIGURATION_FAIL, "Invalid rt_listener_udp_port", SUBCODE_CONFIGURATION_INVALID_RT_PORT);
+
+        g_nodeConfigSettings.rt_listener_udp_port_number = DEFAULT_RT_LISTENER_UDP_PORT_NUMBER;
+    }
 }
 
 const char* const Ros_ConfigFile_Rmw_Qos_ProfileSetting_ToString(Ros_QoS_Profile_Setting val)
@@ -743,6 +837,12 @@ void Ros_ConfigFile_PrintActiveConfiguration(Ros_Configuration_Settings const* c
     Ros_Debug_BroadcastMsg("Config: ignore_missing_calib_data = %d", config->ignore_missing_calib_data);
     Ros_Debug_BroadcastMsg("Config: debug_broadcast_enabled = %d", config->debug_broadcast_enabled);
     Ros_Debug_BroadcastMsg("Config: debug_broadcast_port = %d", config->debug_broadcast_port);
+    Ros_Debug_BroadcastMsg("Config: rt_listener_udp_port_number = %d", config->rt_listener_udp_port_number);
+    Ros_Debug_BroadcastMsg("Config: timeout_for_rt_msg = %d", config->timeout_for_rt_msg);
+    Ros_Debug_BroadcastMsg("Config: max_sequence_diff_for_rt_msg = %d", config->max_sequence_diff_for_rt_msg);
+    Ros_Debug_BroadcastMsg("Config: rt_motion_deviation_threshold_pulses = %d", config->rt_motion_deviation_threshold_pulses);
+    Ros_Debug_BroadcastMsg("Config: rt_motion_deviation_threshold_micrometers = %d", config->rt_motion_deviation_threshold_micrometers);
+    Ros_Debug_BroadcastMsg("Config: rt_motion_deviation_threshold_deg_0001 = %d", config->rt_motion_deviation_threshold_deg_0001);
 }
 
 void Ros_ConfigFile_Parse()

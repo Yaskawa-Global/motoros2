@@ -168,27 +168,10 @@ BOOL Ros_Controller_Initialize()
     //==================================
     //create message for robot status
     //TODO(gavanderhoorn): use micro_ros_utilities_create_message_memory(..) instead
-    g_messages_RobotStatus.msgRobotStatus = industrial_msgs__msg__RobotStatus__create();
-    rosidl_runtime_c__int32__Sequence__init(&g_messages_RobotStatus.msgRobotStatus->error_codes, MAX_ALARM_COUNT + 1);
-
-    //==================================
-    // If not started, start the IncMoveTask (there should be only one instance of this thread)
-    if (g_Ros_Controller.tidIncMoveThread == INVALID_TASK)
+    if (g_messages_RobotStatus.msgRobotStatus == NULL)
     {
-        Ros_Debug_BroadcastMsg("Creating new task: IncMoveTask");
-
-        g_Ros_Controller.tidIncMoveThread = mpCreateTask(MP_PRI_IP_CLK_TAKE, MP_STACK_SIZE,
-            (FUNCPTR)Ros_MotionControl_IncMoveLoopStart,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        if (g_Ros_Controller.tidIncMoveThread == ERROR)
-        {
-            Ros_Debug_BroadcastMsg("Failed to create task for incremental-motion.  Check robot parameters.");
-            g_Ros_Controller.tidIncMoveThread = INVALID_TASK;
-            Ros_Controller_SetIOState(IO_FEEDBACK_FAILURE, TRUE);
-            mpSetAlarm(ALARM_TASK_CREATE_FAIL, APPLICATION_NAME " FAILED TO CREATE TASK", SUBCODE_INCREMENTAL_MOTION);
-
-            return FALSE;
-        }
+        g_messages_RobotStatus.msgRobotStatus = industrial_msgs__msg__RobotStatus__create();
+        rosidl_runtime_c__int32__Sequence__init(&g_messages_RobotStatus.msgRobotStatus->error_codes, MAX_ALARM_COUNT + 1);
     }
 
     //==================================
@@ -237,6 +220,10 @@ void Ros_Controller_Cleanup()
     // Cleanup memory
     //
 
+    //Must be first. The interpolation task uses the control groups. This also ends the motion
+    //mode, so after the agent reconnects, the client must start it again.
+    Ros_MotionControl_StopTrajMode();
+
     for (int groupNum = 0; groupNum < MAX_CONTROLLABLE_GROUPS; groupNum += 1)
     {
         if (g_Ros_Controller.ctrlGroups[groupNum] != NULL)
@@ -247,15 +234,13 @@ void Ros_Controller_Cleanup()
         }
     }
 
-    mpDeleteTask(g_Ros_Controller.tidIncMoveThread);
-    g_Ros_Controller.tidIncMoveThread = INVALID_TASK;
-
     Ros_Debug_BroadcastMsg("Cleanup publisher robot status");
     ret = rcl_publisher_fini(&g_publishers_RobotStatus.robotStatus, &g_microRosNodeInfo.node);
     if (ret != RCL_RET_OK)
         Ros_Debug_BroadcastMsg("Failed cleaning up robot status publisher: %d", ret);
 
     industrial_msgs__msg__RobotStatus__destroy(g_messages_RobotStatus.msgRobotStatus);
+    g_messages_RobotStatus.msgRobotStatus = NULL;
 
     MOTOROS2_MEM_TRACE_REPORT(ctrlr_fini);
 }
@@ -399,19 +384,28 @@ BOOL Ros_Controller_IsMotionReady()
 }
 
 
-BOOL Ros_Controller_IsPflActive()
+//Whether PFL has stopped the robot, or is escaping or avoiding, according to the given I/O status
+//(g_Ros_Controller.ioStatus, or a status read with Ros_Controller_StatusRead)
+BOOL Ros_Controller_IsPflActiveInStatus(USHORT const ioStatus[IO_ROBOTSTATUS_MAX])
 {
 #if (YRC1000||YRC1000u)
     if (g_Ros_Controller.bPFLEnabled) {
-        if (g_Ros_Controller.bPFLduringRosMove || g_Ros_Controller.ioStatus[IO_ROBOTSTATUS_PFL_STOP] || g_Ros_Controller.ioStatus[IO_ROBOTSTATUS_PFL_ESCAPE] ||
-            (g_Ros_Controller.ioStatus[IO_ROBOTSTATUS_PFL_AVOIDING]
-                && (g_Ros_Controller.ioStatus[IO_ROBOTSTATUS_PFL_AVOID_JOINT] || g_Ros_Controller.ioStatus[IO_ROBOTSTATUS_PFL_AVOID_TRANS])) != 0)
+        if (g_Ros_Controller.bPFLduringRosMove || ioStatus[IO_ROBOTSTATUS_PFL_STOP] || ioStatus[IO_ROBOTSTATUS_PFL_ESCAPE] ||
+            (ioStatus[IO_ROBOTSTATUS_PFL_AVOIDING]
+                && (ioStatus[IO_ROBOTSTATUS_PFL_AVOID_JOINT] || ioStatus[IO_ROBOTSTATUS_PFL_AVOID_TRANS])) != 0)
         {
             return TRUE;
         }
     }
+#else
+    (void)ioStatus;
 #endif
     return FALSE;
+}
+
+BOOL Ros_Controller_IsPflActive()
+{
+    return Ros_Controller_IsPflActiveInStatus(g_Ros_Controller.ioStatus);
 }
 
 BOOL Ros_Controller_IsMpIncMoveErrorActive()

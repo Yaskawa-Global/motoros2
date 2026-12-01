@@ -666,10 +666,14 @@ UINT16 Ros_MotionControl_ProcessQueuedTrajectoryPoint(motoros2_interfaces__srv__
     return motoros2_interfaces__msg__QueueResultEnum__SUCCESS;
 }
 
+//The non-R/T task exits when this is set. See Ros_MotionControl_StopInterpolationTask.
+static volatile BOOL bNonRtStopRequested = FALSE;
+static volatile BOOL bNonRtTaskRunning = FALSE;
+
 //-------------------------------------------------------------------
 // Task to move the robot at each interpolation increment
 //-------------------------------------------------------------------
-void Ros_MotionControl_IncMoveLoopStart() //<-- IP_CLK priority task
+void Ros_MotionControl_NonRtIncMoveLoopStart() //<-- IP_CLK priority task
 {
     MP_EXPOS_DATA moveData;
 
@@ -735,6 +739,11 @@ void Ros_MotionControl_IncMoveLoopStart() //<-- IP_CLK priority task
     FOREVER
     {
         mpClkAnnounce(MP_INTERPOLATION_CLK);
+
+        //Only exit here, between cycles. Not while this task is stopping the motion itself
+        //(see Ros_MotionControl_StopMotion below), which would leave the HOLD on.
+        if (bNonRtStopRequested)
+            break;
 
         if (Ros_Controller_IsMotionReady()
             && (Ros_MotionControl_HasDataInQueue() || hasUnprocessedData)
@@ -1043,6 +1052,11 @@ void Ros_MotionControl_IncMoveLoopStart() //<-- IP_CLK priority task
             }
         }
     }
+
+    Ros_Debug_BroadcastMsg("IncMoveTask exiting");
+    bNonRtTaskRunning = FALSE;
+
+    mpSuspendSelf;
 }
 
 //-------------------------------------------------------------------
@@ -1199,6 +1213,14 @@ BOOL Ros_MotionControl_StopMotion(BOOL bKeepJobRunning)
     //
     // Otherwise mpExRcsIncrementMove(..) will fail trying to submit an increment
     // while INIT_ROS has already been suspended.
+    //
+    // The R/T task doesn't use bStopMotion. End its session instead, so it
+    // exits with EndReason_StopRequested rather than having its next
+    // increment rejected by the HOLD (reported to the client as
+    // EndReason_MotionRejected).
+    if (Ros_MotionControl_IsMotionMode_RealTime())
+        Ros_MotionControl_StopInterpolationTask();
+
     g_Ros_Controller.bStopMotion = TRUE;
 
     holdSendData.sHold = ON;
@@ -1328,14 +1350,134 @@ static STATUS Ros_Controller_DisableEcoMode()
         return NG;
 }
 
+static BOOL Ros_MotionControl_IsRtMode(MOTION_MODE mode)
+{
+    return (mode == MOTION_MODE_RT_JOINT || mode == MOTION_MODE_RT_CARTESIAN);
+}
+
+//Mode the current tidIncMoveThread was created for
+static MOTION_MODE Ros_MotionControl_InterpolationTaskMode = MOTION_MODE_INACTIVE;
+
+static BOOL Ros_MotionControl_IsInterpolationTaskRunning()
+{
+    if (g_Ros_Controller.tidIncMoveThread == INVALID_TASK)
+        return FALSE;
+
+    //The R/T session ends on its own (timeout, error, etc.). Its task may then still be
+    //finishing up: Ros_MotionControl_StopInterpolationTask waits for it.
+    if (Ros_MotionControl_IsRtMode(Ros_MotionControl_InterpolationTaskMode))
+        return Ros_RtMotionControl_IsSessionRunning();
+
+    return bNonRtTaskRunning;
+}
+
+//Asks the non-R/T task to exit and waits for it to do so.
+//Returns FALSE if the task did not exit in time.
+static BOOL Ros_MotionControl_StopNonRtTask()
+{
+    int waited_ms;
+
+    bNonRtStopRequested = TRUE;
+
+    for (waited_ms = 0; bNonRtTaskRunning && waited_ms < NON_RT_STOP_WAIT_TIMEOUT_MS; waited_ms += 10)
+        Ros_Sleep(10);
+
+    return !bNonRtTaskRunning;
+}
+
+void Ros_MotionControl_StopInterpolationTask()
+{
+    if (g_Ros_Controller.tidIncMoveThread == INVALID_TASK)
+        return;
+
+    //Let the task finish on its own rather than deleting it wherever it is: the R/T task may be
+    //blocked on the socket, and the non-R/T task may be stopping the motion (deleting it then
+    //leaves the HOLD on, and MotoROS2 unable to move the robot). Once finished, it suspends
+    //itself, and must still be deleted: MP_PRI_IP_CLK_TAKE takes exclusive use of the
+    //interpolation clock, and mpDeleteTask is what releases it. Otherwise the next mpCreateTask
+    //at that priority fails.
+    if (Ros_MotionControl_IsRtMode(Ros_MotionControl_InterpolationTaskMode))
+    {
+        if (!Ros_RtMotionControl_StopSession())
+        {
+            Ros_Debug_BroadcastMsg("R/T session did not stop in time. Deleting task.");
+            Ros_RtMotionControl_AbortSession();
+        }
+    }
+    else if (!Ros_MotionControl_StopNonRtTask())
+    {
+        Ros_Debug_BroadcastMsg("IncMoveTask did not stop in time. Deleting task.");
+        bNonRtTaskRunning = FALSE;
+    }
+
+    mpDeleteTask(g_Ros_Controller.tidIncMoveThread);
+
+    g_Ros_Controller.tidIncMoveThread = INVALID_TASK;
+    Ros_MotionControl_InterpolationTaskMode = MOTION_MODE_INACTIVE;
+}
+
+//rtSettings: the settings of the R/T session (R/T modes only)
+static BOOL Ros_MotionControl_StartInterpolationTask(MOTION_MODE mode, RtSessionSettings const* rtSettings)
+{
+    //Release a task which has already ended (ex: an R/T session that timed out)
+    if (g_Ros_Controller.tidIncMoveThread != INVALID_TASK && !Ros_MotionControl_IsInterpolationTaskRunning())
+        Ros_MotionControl_StopInterpolationTask();
+
+    //==================================
+    // If not started, start the IncMoveTask (there should be only one instance of this thread)
+    if (g_Ros_Controller.tidIncMoveThread == INVALID_TASK)
+    {
+        Ros_Debug_BroadcastMsg("Creating new task: IncMoveTask");
+
+        if (mode == MOTION_MODE_TRAJECTORY || mode == MOTION_MODE_POINTQUEUE)
+        {
+            bNonRtStopRequested = FALSE;
+            bNonRtTaskRunning = TRUE;
+            g_Ros_Controller.tidIncMoveThread = mpCreateTask(MP_PRI_IP_CLK_TAKE, MP_STACK_SIZE,
+                (FUNCPTR)Ros_MotionControl_NonRtIncMoveLoopStart,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+        else if (Ros_MotionControl_IsRtMode(mode) && rtSettings != NULL)
+        {
+            Ros_RtMotionControl_PrepareSession(rtSettings);
+            g_Ros_Controller.tidIncMoveThread = mpCreateTask(MP_PRI_IP_CLK_TAKE, MP_STACK_SIZE,
+                (FUNCPTR)Ros_RtMotionControl_RtIncMoveLoopStart,
+                (int)mode, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+        else
+            return FALSE;
+
+        if (g_Ros_Controller.tidIncMoveThread == ERROR)
+        {
+            Ros_Debug_BroadcastMsg("Failed to create task for incremental-motion.  Check robot parameters.");
+            g_Ros_Controller.tidIncMoveThread = INVALID_TASK;
+            Ros_RtMotionControl_AbortSession();
+            bNonRtTaskRunning = FALSE;
+            //Not IO_FEEDBACK_FAILURE: that means MotoROS2 has stopped working, and stays on until
+            //it restarts. This only fails the start_* call, which can be tried again.
+            mpSetAlarm(ALARM_TASK_CREATE_FAIL, APPLICATION_NAME " FAILED TO CREATE TASK", SUBCODE_INCREMENTAL_MOTION);
+
+            return FALSE;
+        }
+
+        Ros_MotionControl_InterpolationTaskMode = mode;
+        return TRUE;
+    }
+
+    Ros_Debug_BroadcastMsg("ERROR - IncMoveTask is already allocated");
+    return FALSE;
+}
+
 //-----------------------------------------------------------------------
 // Attempts to start playback of a job to put the controller in RosMotion mode
 //
 // NOTE: only attempts to start job if necessary, does not reset errors, alarms.
 //       Does attempt to enable servo power (if not on)
 //       Does attempt to set the cycle mode to AUTO (if not set)
+//
+// rtSettings: the settings of the R/T session (R/T modes), or NULL (other modes)
 //-----------------------------------------------------------------------
-MotionNotReadyCode Ros_MotionControl_StartMotionMode(MOTION_MODE mode, rosidl_runtime_c__String* responseMessage)
+MotionNotReadyCode Ros_MotionControl_StartMotionMode(MOTION_MODE mode, RtSessionSettings const* rtSettings, rosidl_runtime_c__String* responseMessage)
 {
     int ret;
     MP_STD_RSP_DATA rData;
@@ -1354,12 +1496,6 @@ MotionNotReadyCode Ros_MotionControl_StartMotionMode(MOTION_MODE mode, rosidl_ru
     }
 
     Ros_Controller_IoStatusUpdate();
-    // Check if already in the proper mode
-    if (Ros_Controller_IsMotionReady())
-    {
-        Ros_Debug_BroadcastMsg("Already active");
-        return MOTION_READY;
-    }
     motion_readiness_code = Ros_Controller_GetNotReadySubcode(true);
 
     //Return with code if any of the problems are intractable
@@ -1395,7 +1531,37 @@ MotionNotReadyCode Ros_MotionControl_StartMotionMode(MOTION_MODE mode, rosidl_ru
         default: //Only here to get rid of warnings while compiling...
             ;
     }
-    if (Ros_Controller_IsOperating()) 
+
+    //A running R/T session can't be continued (the client may want other settings, and
+    //restarts at sequenceId 0) or replaced: call stop_traj_mode first. Checked before the
+    //fixes below (ex: cycle mode), which would HOLD the job in the middle of the session.
+    if (Ros_MotionControl_IsRtMode(mode) && Ros_MotionControl_IsInterpolationTaskRunning())
+    {
+        Ros_Debug_BroadcastMsg("An R/T session is already running");
+        return MOTION_NOT_READY_ALREADY_ACTIVE;
+    }
+
+    // Check if already in the proper mode
+    if (Ros_Controller_IsMotionReady() && Ros_MotionControl_ActiveMotionMode != MOTION_MODE_INACTIVE)
+    {
+        //The interpolation task may have ended (ex: R/T session timed out) or been
+        //deleted (ex: agent disconnected), even though the job is still running.
+        if (Ros_MotionControl_IsInterpolationTaskRunning())
+            Ros_Debug_BroadcastMsg("Already active");
+        else if (Ros_MotionControl_StartInterpolationTask(mode, rtSettings))
+            Ros_Debug_BroadcastMsg("Already active. Started a new interpolation task (ex: a new R/T session)");
+        else
+        {
+            snprintf(output, MOTION_START_ERROR_MESSAGE_LENGTH, "%s: Failed to start the interpolation task",
+                Ros_ErrorHandling_MotionNotReadyCode_ToString(MOTION_NOT_READY_ERROR));
+            rosidl_runtime_c__String__assign(responseMessage, output);
+            return MOTION_NOT_READY_ERROR;
+        }
+
+        return MOTION_READY;
+    }
+
+    if (Ros_Controller_IsOperating())
     {
         //the current call to StarTrajMode is likely intended to get the
         //servos out of eco mode. In that case, servo power will be turned
@@ -1568,6 +1734,18 @@ MotionNotReadyCode Ros_MotionControl_StartMotionMode(MOTION_MODE mode, rosidl_ru
 
     if (motion_readiness_code == MOTION_READY)
     {
+        //Only start the task once everything else has succeeded. Otherwise it would
+        //be left running while no motion mode is active. A task which is still running
+        //(ex: the mode was active, but the robot was held) is replaced by a new one.
+        Ros_MotionControl_StopInterpolationTask();
+        if (!Ros_MotionControl_StartInterpolationTask(mode, rtSettings))
+        {
+            snprintf(output, MOTION_START_ERROR_MESSAGE_LENGTH, "%s: Failed to start the interpolation task",
+                Ros_ErrorHandling_MotionNotReadyCode_ToString(MOTION_NOT_READY_ERROR));
+            rosidl_runtime_c__String__assign(responseMessage, output);
+            return MOTION_NOT_READY_ERROR;
+        }
+
         //set an indicator of which motion mode is now active
         Ros_MotionControl_ActiveMotionMode = mode;
         Ros_Debug_BroadcastMsg("Ros_MotionControl_ActiveMotionMode = %d", Ros_MotionControl_ActiveMotionMode);
@@ -1594,6 +1772,8 @@ void Ros_MotionControl_StopTrajMode()
     ioWriteData.ulAddr = g_Ros_Controller.ioStatusAddr[IO_ROBOTSTATUS_WAITING_ROS].ulAddr;
     ioWriteData.ulValue = 0;
     mpWriteIO(&ioWriteData, 1);
+
+    Ros_MotionControl_StopInterpolationTask();
 }
 
 BOOL Ros_MotionControl_IsMotionMode_Trajectory()
@@ -1608,14 +1788,9 @@ BOOL Ros_MotionControl_IsMotionMode_PointQueue()
         MOTION_MODE_POINTQUEUE);
 }
 
-BOOL Ros_MotionControl_IsMotionMode_RawStreaming()
+BOOL Ros_MotionControl_IsMotionMode_RealTime()
 {
-    return FALSE;
-    
-    //TODO
-    // 
-    //return (Ros_MotionControl_ActiveMotionMode ==
-    //    STREAMING_RAW_INCREMENTS);
+    return Ros_MotionControl_IsRtMode(Ros_MotionControl_ActiveMotionMode);
 }
 
 void Ros_MotionControl_ValidateMotionModeIsOk()

@@ -1,6 +1,6 @@
 <!--
-SPDX-FileCopyrightText: 2023, Yaskawa America, Inc.
-SPDX-FileCopyrightText: 2023, Delft University of Technology
+SPDX-FileCopyrightText: 2023 - 2025, Yaskawa America, Inc.
+SPDX-FileCopyrightText: 2023 - 2025, Delft University of Technology
 
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
@@ -133,6 +133,34 @@ Check the relevant fields of the `RobotStatus` messages to determine overall con
 
 The `reset_error` service can be used to attempt to reset errors and alarms
 
+### start_rt_mode
+
+Type: [motoros2_interfaces/srv/StartRtMode](https://github.com/yaskawa-global/motoros2_interfaces/blob/main/srv/StartRtMode.srv)
+
+Attempts to enable servo drives, set the job-cycle mode to allow execution of `INIT_ROS`, and start a session of the [real-time UDP interface](rt_control.md).
+This allows the user to send joint positions, TCP poses, or increments of either, to the robot at the rate returned by the service (`period`).
+
+See [R/T Motion Control](rt_control.md) for information on the protocol implementation.
+
+The request selects:
+
+- `control_mode`: whether the packets contain joint increments (`JOINT_INCREMENTS`), Cartesian TCP increments (`CARTESIAN_INCREMENTS`), joint positions (`JOINT_ABSOLUTE`) or Cartesian TCP poses (`CARTESIAN_ABSOLUTE`).
+  The joint modes are recommended over the Cartesian modes, because their motion is more predictable (see [Activation](rt_control.md#activation)).
+  The Cartesian modes are only supported when every control group is a robot with at least six axes (see [Activation](rt_control.md#activation)).
+- `joint_order`: the order of the joints in the packets (`JOINT_STATES`, the default, or `MOTOMAN`).
+  This only makes a difference for robots with seven axes, or with fewer than six.
+  See [Joints](rt_control.md#joints).
+
+The response contains the `period` (milliseconds) at which commands will be accepted, and the configured `timeout_for_rt_msg` and `max_sequence_diff_for_rt_msg`.
+
+While an R/T session is running, this service is rejected with `NOT_READY_ALREADY_ACTIVE`, and the session continues: call `stop_traj_mode` first (see [Activation](rt_control.md#activation)).
+
+Note: this service may fail if controller state prevents it from transitioning to R/T mode.
+Inspect the `result_code` field to determine the cause.
+Check the relevant fields of the `RobotStatus` messages to determine overall controller status.
+
+The `reset_error` service can be used to attempt to reset errors and alarms.
+
 ### stop_traj_mode
 
 Type: [std_srvs/srv/Trigger](https://github.com/ros2/common_interfaces/blob/37ebe90cbfa91bcdaf69d6ed39c08859c4c3bcd4/std_srvs/srv/Trigger.srv)
@@ -141,6 +169,7 @@ Attempt to deactivate motion mode.
 The servo drives will remain enabled, if they were enabled before this service was called.
 
 This service will fail if called while motion is being executed.
+An R/T session is the exception: this service ends it, even while the robot moves (see [Deactivation](rt_control.md#deactivation)).
 
 To stop a currently executing FollowJointTrajectory motion, cancel the active goal (either using the action client which submitted it, or after inspecting the list of active goals of the action server and submitting a cancel request for a specific goal id).
 

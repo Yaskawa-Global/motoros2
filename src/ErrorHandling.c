@@ -78,6 +78,10 @@ const char* const Ros_ErrorHandling_MotionNotReadyCode_ToString(MotionNotReadyCo
         return motoros2_interfaces__msg__MotionReadyEnum__NOT_READY_ECO_MODE_STR;
     case MOTION_NOT_READY_SERVO_ON_TIMEOUT:
         return motoros2_interfaces__msg__MotionReadyEnum__NOT_READY_SERVO_ON_TIMEOUT_STR;
+    case MOTION_NOT_READY_INVALID_SELECTION:
+        return motoros2_interfaces__msg__MotionReadyEnum__NOT_READY_INVALID_SELECTION_STR;
+    case MOTION_NOT_READY_ALREADY_ACTIVE:
+        return motoros2_interfaces__msg__MotionReadyEnum__NOT_READY_ALREADY_ACTIVE_STR;
     default:
         return motoros2_interfaces__msg__MotionReadyEnum__NOT_READY_UNSPECIFIED_STR;
     }
