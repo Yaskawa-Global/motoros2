@@ -157,11 +157,8 @@ void RosInitTask()
             //figure out how long to sleep to achieve the user-configured rate
             ULONG tickNow = tickGet();
 
-            ULONG tickDiff = 0;
-            if (tickNow > tickBefore)
-                tickDiff = tickNow - tickBefore;
-            else //unsigned rollover
-                tickDiff = (ULONG_MAX - tickBefore) + tickNow;
+            //unsigned subtraction also handles tick-counter rollover
+            ULONG tickDiff = tickNow - tickBefore;
 
             float elapsedMs = tickDiff * mpGetRtc(); //time it took to read and publish data
 
