@@ -412,7 +412,10 @@ void Ros_MotionControl_AddToIncQueueProcess(CtrlGroup* ctrlGroup)
 
                 int iterationCounter = 0;
                 // While interpolation time is smaller than new ROS point time
-                while ((curTrajData->time < endTrajData->time) && Ros_Controller_IsMotionReady())
+                // Also leave when a stop was requested (bStopMotion) or the queue was
+                // cleared (hasDataToProcess): the cached status alone may not show it in time
+                while ((curTrajData->time < endTrajData->time) && Ros_Controller_IsMotionReady()
+                    && !g_Ros_Controller.bStopMotion && ctrlGroup->hasDataToProcess)
                 {
                     iterationCounter += 1;
                     //Relinquish CPU control after some number of iterations. Prevent starvation of other tasks.
@@ -542,7 +545,7 @@ BOOL Ros_MotionControl_AddPulseIncPointToQ(CtrlGroup* ctrlGroup, Incremental_dat
         Ros_Sleep(g_Ros_Controller.interpolPeriod);
 
         //make sure we don't get stuck in infinite loop
-        if (!Ros_Controller_IsMotionReady()) //<- they probably pressed HOLD or ESTOP
+        if (!Ros_Controller_IsMotionReady() || g_Ros_Controller.bStopMotion) //<- they probably pressed HOLD or ESTOP, or a stop was requested
         {
             return FALSE;
         }
@@ -1203,6 +1206,12 @@ BOOL Ros_MotionControl_StopMotion(BOOL bKeepJobRunning)
 
     holdSendData.sHold = ON;
     mpHold(&holdSendData, &stdRspData);
+
+    // Keep bStopMotion up long enough for every task to see it once: IncMoveLoop looks at it once
+    // per interpolation period, and the tasks filling the queues sleep that long between checks.
+    // Otherwise IncMoveLoop makes one more call after the flag is lowered, with nothing to move,
+    // and that call fails if INIT_ROS is not running again yet.
+    Ros_Sleep(2 * g_Ros_Controller.interpolPeriod);
 
     bStopped = FALSE;
     // Check that background processing of message has been stopped
