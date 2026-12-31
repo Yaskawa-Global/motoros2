@@ -349,7 +349,10 @@ void Ros_ActionServer_FJT_ResetProgressTracker()
 //Called from TrajectoryMotionControl::Ros_MotionControl_IncMoveLoopStart
 void Ros_ActionServer_FJT_UpdateProgressTracker(MP_EXPOS_DATA* incrementData)
 {
-    if (fjt_active_goal_handle == NULL)
+    //The feedback message only exists while a goal is active and its result is
+    //not ready yet. Ros_ActionServer_FJT_Goal_Complete deletes the message, but
+    //the goal handle stays set until the result has been sent.
+    if (fjt_active_goal_handle == NULL || fjt_result_message_ready)
         return;
 
     int iteratorAllAxes = 0;
@@ -728,8 +731,6 @@ goal_complete_skip_tolerance_comparison: ;
         }
 
         Ros_Debug_BroadcastMsg(fjt_result_response.result.error_string.data);
-
-        Ros_ActionServer_FJT_DeleteFeedbackMessage();
     }
 
     //**********************************************************************
@@ -741,8 +742,6 @@ goal_complete_skip_tolerance_comparison: ;
         rosidl_runtime_c__String__assign(&fjt_result_response.result.error_string, "Goal was cancelled by the user.");
 
         fjt_result_response.result.error_code = RESULT_REPONSE_ERROR_CODE(control_msgs__action__FollowJointTrajectory_Result__GOAL_TOLERANCE_VIOLATED, FAIL_TRAJ_CANCEL);
-
-        Ros_ActionServer_FJT_DeleteFeedbackMessage();
     }
 
     //**********************************************************************
@@ -755,11 +754,14 @@ goal_complete_skip_tolerance_comparison: ;
           "Goal was aborted due to an alarm or error (check RobotStatus messages).");
 
         fjt_result_response.result.error_code = RESULT_REPONSE_ERROR_CODE(control_msgs__action__FollowJointTrajectory_Result__INVALID_GOAL, FAIL_TRAJ_ALARM);
-
-        Ros_ActionServer_FJT_DeleteFeedbackMessage();
     }
 
     fjt_result_message_ready = TRUE;
+
+    //Delete the feedback message only after raising the flag above. The flag
+    //is what keeps Ros_ActionServer_FJT_UpdateProgressTracker (called from the
+    //IncMoveLoop task) away from the message from here on.
+    Ros_ActionServer_FJT_DeleteFeedbackMessage();
 
     //If this flag remains TRUE, it can cause a race condition at the start of
     //the next action goal. This can cause the trajectory for one or more groups

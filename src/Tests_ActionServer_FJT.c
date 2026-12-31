@@ -660,6 +660,86 @@ static BOOL Ros_Testing_Ros_ActionServer_FJT_Reorder_TrajPt_To_Internal_Order_6_
     return bSuccess;
 }
 
+//The feedback message is deleted when a goal ends, while the goal handle stays
+//set until the result has been sent. The progress tracker must leave the
+//message alone in between. This test points the message at local arrays, so a
+//failing tracker changes a local value and nothing else.
+extern void Ros_Testing_CtrlGroup_MakeFake6dofRobot(CtrlGroup* group);
+
+static BOOL Ros_Testing_Ros_ActionServer_FJT_UpdateProgressTracker_after_goal_end()
+{
+    BOOL bSuccess = TRUE;
+
+    double desired[MAX_CONTROLLABLE_GROUPS * MP_GRP_AXES_NUM];
+    double actual[MAX_CONTROLLABLE_GROUPS * MP_GRP_AXES_NUM];
+    rclc_action_goal_handle_t goalHandle;
+    MP_EXPOS_DATA incrementData;
+    CtrlGroup* group = Ros_CtrlGroup_Ctor();
+
+    //save everything this test changes
+    int savedNumGroup = g_Ros_Controller.numGroup;
+    CtrlGroup* savedGroup = g_Ros_Controller.ctrlGroups[0];
+    rclc_action_goal_handle_t* savedGoalHandle = fjt_active_goal_handle;
+    BOOL savedResultReady = fjt_result_message_ready;
+    double* savedDesired = feedback_FollowJointTrajectory.feedback.desired.positions.data;
+    double* savedActual = feedback_FollowJointTrajectory.feedback.actual.positions.data;
+
+    Ros_Testing_CtrlGroup_MakeFake6dofRobot(group); //first axis: 9 pulses per rad
+    g_Ros_Controller.numGroup = 1;
+    g_Ros_Controller.ctrlGroups[0] = group;
+
+    bzero(&incrementData, sizeof(incrementData));
+    incrementData.grp_pos_info[0].pos[0] = 18; //2 rad on the first axis
+
+    for (int i = 0; i < (MAX_CONTROLLABLE_GROUPS * MP_GRP_AXES_NUM); i += 1)
+    {
+        desired[i] = -1.0;
+        actual[i] = 1.0;
+    }
+    feedback_FollowJointTrajectory.feedback.desired.positions.data = desired;
+    feedback_FollowJointTrajectory.feedback.actual.positions.data = actual;
+
+    //goal active, result not ready: desired = actual + increment
+    fjt_active_goal_handle = &goalHandle;
+    fjt_result_message_ready = FALSE;
+    Ros_ActionServer_FJT_UpdateProgressTracker(&incrementData);
+
+    BOOL bT00 = Ros_Testing_CompareDouble(desired[0], 3.0);
+    bSuccess &= bT00;
+    Ros_Debug_BroadcastMsg("Testing %s: goal active: %s", __func__, bT00 ? "PASS" : "FAIL");
+
+    //goal ended, result ready but not sent yet: the message must not be touched
+    desired[0] = -1.0;
+    fjt_result_message_ready = TRUE;
+    Ros_ActionServer_FJT_UpdateProgressTracker(&incrementData);
+
+    BOOL bT01 = Ros_Testing_CompareDouble(desired[0], -1.0);
+    bSuccess &= bT01;
+    Ros_Debug_BroadcastMsg("Testing %s: result ready, handle still set: %s", __func__, bT01 ? "PASS" : "FAIL");
+
+    //no goal at all: the message must not be touched
+    desired[0] = -1.0;
+    fjt_active_goal_handle = NULL;
+    fjt_result_message_ready = FALSE;
+    Ros_ActionServer_FJT_UpdateProgressTracker(&incrementData);
+
+    BOOL bT02 = Ros_Testing_CompareDouble(desired[0], -1.0);
+    bSuccess &= bT02;
+    Ros_Debug_BroadcastMsg("Testing %s: no goal: %s", __func__, bT02 ? "PASS" : "FAIL");
+
+    //restore
+    feedback_FollowJointTrajectory.feedback.desired.positions.data = savedDesired;
+    feedback_FollowJointTrajectory.feedback.actual.positions.data = savedActual;
+    fjt_active_goal_handle = savedGoalHandle;
+    fjt_result_message_ready = savedResultReady;
+    g_Ros_Controller.numGroup = savedNumGroup;
+    g_Ros_Controller.ctrlGroups[0] = savedGroup;
+    Ros_CtrlGroup_Dtor(group);
+
+    Ros_Debug_BroadcastMsg("Testing %s: %s", __func__, bSuccess ? "PASS" : "FAIL");
+    return bSuccess;
+}
+
 BOOL Ros_Testing_ActionServer_FJT()
 {
     BOOL bSuccess = TRUE;
@@ -691,6 +771,9 @@ BOOL Ros_Testing_ActionServer_FJT()
     bSuccess &= Ros_Testing_Ros_ActionServer_FJT_Reorder_TrajPt_To_Internal_Order_single_jt();
     Ros_Debug_BroadcastMsg("~~~");
     bSuccess &= Ros_Testing_Ros_ActionServer_FJT_Reorder_TrajPt_To_Internal_Order_6_jt_reorder();
+    Ros_Debug_BroadcastMsg("~~~");
+
+    bSuccess &= Ros_Testing_Ros_ActionServer_FJT_UpdateProgressTracker_after_goal_end();
     Ros_Debug_BroadcastMsg("~~~");
 
     return bSuccess;
